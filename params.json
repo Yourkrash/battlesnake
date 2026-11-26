@@ -1,0 +1,13 @@
+{
+  "len": 5.0,
+  "health": 0.25,
+  "voro": 2.5,
+  "food": 6.0,
+  "mob": 25.0,
+  "trap": 30.0,
+  "starve": 60.0,
+  "head": 0.5,
+  "center": 0.5,
+  "urgency": 1.0,
+  "eat": 35.0
+}

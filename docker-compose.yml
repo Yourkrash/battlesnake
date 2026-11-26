@@ -1,0 +1,9 @@
+services:
+  battlesnake:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SNAKE_THINK_MS: "260"
+      SNAKE_LOG: "1"
+    restart: unless-stopped

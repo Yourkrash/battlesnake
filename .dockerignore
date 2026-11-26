@@ -1,0 +1,10 @@
+.git
+.github
+__pycache__
+*.pyc
+*.so
+.venv
+venv
+local
+README.md
+logs

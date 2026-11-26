@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: battlesnake
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: SNAKE_THINK_MS
+        value: "220"
+      - key: SNAKE_AUTHOR
+        value: vamn
