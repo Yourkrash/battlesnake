@@ -5,8 +5,11 @@
 на стандартной библиотеке. Никаких внешних Python-зависимостей.
 
 Цель — обойти эталонных змеек **Novice / Apprentice / Journeyman / Expert**
-в лидерборде **Duels 11x11**. На момент написания их рейтинги примерно
-21.8 / 30.3 / 31.1 / 34.7, то есть для 4/4 нужно стабильно играть выше ~35.
+в лидерборде **Duels 11x11**. Живые значения на 26.11.2026 (см.
+`python3 local/ratings.py`): `expert` #29 — 34.58, `apprentice` #37 — 30.92,
+`journeyman` #38 — 30.91, `novice` #62 — 22.42. Отсечка топ-30 — 34.44.
+Значит, чтобы взять и 4/4, и бонус за топ-30, нужно держаться выше ~34.6
+(фактически попасть в топ-28).
 
 ## Почему это должно работать
 
@@ -18,6 +21,21 @@
 - Свободное место и защита от самозапирания — главные факторы в длинных
   дуэлях: большинство поражений эталонов — self/wall collision на длине 20–45.
 - Локальный симулятор и реплеи арены для регрессионных проверок.
+- Правила роста проверены по реальным фреймам арены: при поедании старый
+  хвост освобождается, а новый хвост дублируется, поэтому занятость клеток
+  считается как при обычном ходе, а длина увеличивается на 1.
+
+## Что уже проверено
+
+- `make` собирает `engine/libsnake.so`; сервер поднимает именно C++-движок.
+- `local/replay_check.py`: 246 ходов на 6 реальных играх арены, 0 нелегальных.
+- `SNAKE_THINK_MS=280` на одном ядре (`taskset -c 0`): p50 ≈ 280 мс,
+  p95 ≈ 281 мс, максимум ≈ 281 мс на реальных длинных позициях.
+- Docker-образ собирается и отвечает за ~282 мс при `--cpus=1 --memory=256m`.
+- Веса подобраны параллельным hill-climbing-ом (`local/compare.py`): на
+  self-play-пуле из baseline и версий движка с разным временем поиска вариант
+  из `params.json` стабильно выше исходного (например, 0.70 против 0.62 на
+  held-out сидах при think=190).
 
 ## Локальный запуск
 
@@ -54,6 +72,10 @@ curl -X POST http://127.0.0.1:8000/move \
 ```bash
 make test            # 10 локальных игр против baseline уровня 2
 make replay          # проверить легальность ходов на реальных реплеях арены
+python3 local/ratings.py            # живые рейтинги эталонов и отсечка топ-30
+python3 local/bench.py --games 8 --think 120 --workers 96
+python3 local/compare.py --games 10 --think 160 --workers 96 \
+    --candidates base=params.json,other=/tmp/other.json
 ```
 
 `local/arena.py` — независимый симулятор Standard 11x11. `local/replay_check.py`
@@ -63,9 +85,19 @@ make replay          # проверить легальность ходов на
 Подбор весов (Hill-Climbing) на локальных матчах:
 
 ```bash
+# быстрый однопроцессный вариант
 python3 local/tune.py --iterations 30 --games 8 --think 60
 # лучшие веса сохраняются в params.best.json; скопируйте их в params.json
+
+# параллельное сравнение нескольких наборов на одинаковых сидах (быстрее и
+# статистически честнее): base против кандидатов
+python3 local/compare.py --games 20 --think 190 --workers 96 \
+    --candidates base=params.json,cand1=/tmp/cand1.json,cand2=/tmp/cand2.json
 ```
+
+`local/bench.py` и `local/compare.py` запускают игры в пуле процессов, поэтому
+на многоядерной машине можно быстро прогнать сотни партий. Пул соперников:
+baseline-боты уровней 0–2 и сам движок с разными `think` и весами.
 
 ## Ответ на вопрос про хостинг
 
@@ -95,23 +127,54 @@ python3 local/tune.py --iterations 30 --games 8 --think 60
 5. Платный micro-VPS за $2–5/мес — самый предсказуемый вариант для рейтинга.
 
 **Важно:** выбирайте европейский регион (Amsterdam/Frankfurt), чтобы RTT до
-арены был минимальным. Не ставьте `SNAKE_THINK_MS` больше 300: 220–280 —
-безопасный диапазон. На медленном free-инстансе лучше 200–220.
+арены был минимальным. `SNAKE_THINK_MS=220–280` — безопасный диапазон для
+прямого хостинга. Если трафик идёт через бесплатный туннель, ставьте
+`150–180`: сам туннель добавляет 150–600 мс, и 280 мс уже не влезет в лимит
+арены 500 мс.
 
 ### Cloudflare Tunnel / ngrok (если есть всегда включённая машина)
 
 ```bash
 # на машине, где будет крутиться змейка:
-make && python3 server.py
+make && SNAKE_THINK_MS=170 python3 server.py
 # в другом терминале, бесплатный быстрый туннель без аккаунта:
-cloudflared tunnel --url http://127.0.0.1:8000
+cloudflared tunnel --url http://127.0.0.1:8000 --protocol http2
 # или: ngrok http 8000
 ```
 
 Публичный HTTPS-URL из вывода (`https://...trycloudflare.com`) указывайте в
 арене. Быстрый туннель живёт, пока запущен процесс; для постоянного URL нужен
 именованный tunnel + свой домен в Cloudflare. Машина должна быть включена
-24/7, иначе будут таймауты.
+24/7, иначе будут таймауты. В некоторых сетях account-less quick tunnel
+регистрируется, но отдаёт `Cloudflare error 1033` — тогда используйте Render
+или Serveo ниже.
+
+### Serveo: быстрый HTTPS-туннель без установки клиента
+
+Serveo работает через обычный `ssh` и по латентности заметно лучше
+localtunnel/pinggy (в замерах оверхед ~0.18 с против ~0.5 с). Скрипты лежат в
+`deploy/`:
+
+```bash
+make && SNAKE_THINK_MS=160 python3 server.py &
+./deploy/serveo.sh
+# в выводе будет https://<random>.serveousercontent.com
+./deploy/keepalive.sh https://<random>.serveousercontent.com &
+```
+
+Бесплатный HTTP-туннель отдаёт случайный URL при каждом переподключении и
+может закрыться после ~10 минут без трафика, поэтому `keepalive.sh` пингует
+`/health` каждые 2 минуты. Чтобы URL был постоянным, зарегистрируйте SSH-ключ
+машины на [console.serveo.net](https://console.serveo.net) (вход через
+GitHub/Google), затем запускайте:
+
+```bash
+SERVEO_NAME=vamn-duels-2026 ./deploy/serveo.sh
+# стабильный URL: https://vamn-duels-2026.serveo.net
+```
+
+Serveo — быстрый способ начать рейтинг уже сегодня, но для суток+ надёжнее
+Render/Fly/Koyeb или свой VPS: бесплатный relay не даёт гарантий uptime.
 
 ### Render: пошагово
 
@@ -151,7 +214,7 @@ Arena принимает любой публичный HTTPS URL. Поддоме
 |---|---|---|
 | `PORT` | `8000` | порт сервера |
 | `HOST` | `0.0.0.0` | адрес привязки |
-| `SNAKE_THINK_MS` | `280` | бюджет поиска, мс (220–280 безопасно) |
+| `SNAKE_THINK_MS` | `280` | бюджет поиска, мс (220–280 напрямую, 150–180 через туннель) |
 | `SNAKE_PARAMS` | `params.json` | путь к файлу весов оценки |
 | `SNAKE_LOG` | выкл | логировать ходы/латентность |
 | `SNAKE_AUTHOR` | `vamn` | автор в метаданных |
@@ -160,23 +223,32 @@ Arena принимает любой публичный HTTPS URL. Поддоме
 `params.json` — веса эвристики:
 
 ```json
-{"len":5.0,"health":0.25,"voro":2.5,"food":6.0,"mob":25.0,
+{"len":5.0,"health":0.25,"voro":1.8,"food":9.0,"mob":32.0,
  "trap":30.0,"starve":60.0,"head":0.5,"center":0.5,
- "urgency":1.0,"eat":35.0}
+ "urgency":1.5,"eat":45.0}
 ```
 
 Их можно менять без пересборки C++ (перезапуск сервера) и подбирать
-hill-climbing-ом на локальных матчах.
+hill-climbing-ом на локальных матчах. Текущий набор — результат параллельного
+сравнения на self-play-пуле; он агрессивнее ест и больше ценит мобильность,
+чем исходный вариант.
 
 ## Структура
 
 ```
-engine/engine.cpp   — поиск/оценка (C++17, shared library)
-bot.py              — ctypes-обёртка, выбор хода, параметры
-fallback.py         — слабый Python-fallback без компилятора
-server.py           — HTTP API Battlesnake (stdlib)
-local/arena.py      — независимый симулятор + baseline-боты
+engine/engine.cpp     — поиск/оценка (C++17, shared library)
+bot.py                — ctypes-обёртка, выбор хода, параметры
+fallback.py           — слабый Python-fallback без компилятора
+server.py             — HTTP API Battlesnake (stdlib)
+params.json           — текущие веса эвристики
+local/arena.py        — независимый симулятор + baseline-боты
 local/replay_check.py — проверка на реальных реплеях арены
+local/ratings.py      — живые рейтинги Duels 11x11 и отсечка топ-30
+local/bench.py        — параллельный бенчмарк одного набора весов
+local/compare.py      — параллельное сравнение нескольких наборов весов
+local/tune.py         — простой однопроцессный hill-climbing
+deploy/serveo.sh      — автопереподключение HTTPS-туннеля Serveo
+deploy/keepalive.sh   — пинг публичного URL, чтобы туннель не засыпал
 Dockerfile, render.yaml, fly.toml, docker-compose.yml, Makefile
 ```
 
@@ -184,16 +256,18 @@ Dockerfile, render.yaml, fly.toml, docker-compose.yml, Makefile
 
 Код уже лежит в папке `battlesnake/`. Чтобы получить баллы за хостинг:
 
-1. Загрузите папку в **публичный GitHub-репозиторий**:
+1. Загрузите папку в **публичный GitHub-репозиторий**. Локальный git уже
+   инициализирован в `battlesnake/`, осталось добавить remote и запушить:
    ```bash
    cd battlesnake
-   git init
    git add .
-   git commit -m "battlesnake duels bot"
+   git commit -m "tune weights and add deployment tools"
    git branch -M main
    git remote add origin git@github.com:<ВАШ_ЛОГИН>/battlesnake.git
    git push -u origin main
    ```
+   Если репозитория ещё нет: создайте пустой публичный репозиторий на GitHub,
+   затем выполните команды выше.
 2. Задеплойте на Render/Fly/Koyeb/Oracle (см. выше) и получите HTTPS URL.
 3. Зарегистрируйте змейку на арене с этим URL, сделайте Public, подключите
    к **Duels 11x11**.
@@ -206,10 +280,17 @@ Dockerfile, render.yaml, fly.toml, docker-compose.yml, Makefile
 
 ## Troubleshooting
 
-- **Timeout / p95 ≈ 500 мс** — уменьшите `SNAKE_THINK_MS` до 180–220,
-  проверьте регион и cold start; включите keep-alive ping.
+- **Timeout / p95 ≈ 500 мс** — уменьшите `SNAKE_THINK_MS` до 180–220 при
+  прямом хостинге или до 150–170 через туннель; проверьте регион и cold start;
+  включите keep-alive ping.
 - **Первый ход после сна медленный** — это cold start; нужен постоянный ping
   или платный/always-free VM.
+- **Serveo: «Port forwarding expired»** — бесплатный туннель закрывается после
+  ~10 минут без трафика. Запустите `deploy/keepalive.sh <публичный URL>` и
+  используйте зарегистрированный `SERVEO_NAME`, чтобы URL не менялся при
+  переподключении.
+- **Cloudflare quick tunnel отдаёт 1033, хотя connection registered** — в этой
+  сети account-less туннель не маршрутизируется; используйте Render/Serveo.
 - **`engine=python-fallback` в логах** — не собрался C++; локально `make`,
   в Docker пересоберите образ (g++ есть только в build-stage).
 - **Arena не принимает URL** — нужен именно HTTPS и ответ на `GET /` (JSON

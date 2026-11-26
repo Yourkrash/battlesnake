@@ -31,15 +31,15 @@ PARAM_NAMES = [
 DEFAULT_PARAMS = {
     "len": 5.0,
     "health": 0.25,
-    "voro": 2.5,
-    "food": 6.0,
-    "mob": 25.0,
+    "voro": 1.8,
+    "food": 9.0,
+    "mob": 32.0,
     "trap": 30.0,
     "starve": 60.0,
     "head": 0.5,
     "center": 0.5,
-    "urgency": 1.0,
-    "eat": 35.0,
+    "urgency": 1.5,
+    "eat": 45.0,
 }
 
 DIRS = {0: "up", 1: "down", 2: "left", 3: "right"}
@@ -76,6 +76,14 @@ def _load_library() -> None:
             ctypes.POINTER(ctypes.c_double),
             ctypes.c_int,
         ]
+        for name, restype in (
+            ("bs_last_depth", ctypes.c_int),
+            ("bs_last_nodes", ctypes.c_ulonglong),
+            ("bs_last_value", ctypes.c_double),
+        ):
+            fn = getattr(lib, name, None)
+            if fn is not None:
+                fn.restype = restype
         _lib = lib
         _lib_error = None
     except OSError as exc:  # pragma: no cover - depends on build environment
@@ -242,6 +250,16 @@ def choose_move(
 
         return fallback.choose_move(state)
     return result
+
+
+def get_last_search() -> dict[str, Any]:
+    if _lib is None or not hasattr(_lib, "bs_last_depth"):
+        return {}
+    return {
+        "depth": int(_lib.bs_last_depth()),
+        "nodes": int(_lib.bs_last_nodes()),
+        "value": float(_lib.bs_last_value()),
+    }
 
 
 def get_lib_status() -> dict[str, Any]:

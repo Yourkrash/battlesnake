@@ -45,15 +45,15 @@ enum WeightIndex {
 static double gBaseWt[W_N] = {
     5.0,    // length difference
     0.25,   // health difference
-    2.5,    // exclusive territory difference
-    6.0,    // food closeness difference
-    25.0,   // immediate mobility difference
+    1.8,    // exclusive territory difference
+    9.0,    // food closeness difference
+    32.0,   // immediate mobility difference
     30.0,   // trapped / low-space penalty
     60.0,   // starvation risk
     0.5,    // head-to-head pressure
     0.5,    // centre control
-    1.0,    // health urgency multiplier
-    35.0    // bonus for actually eating (prevents "camp next to food")
+    1.5,    // health urgency multiplier
+    45.0    // bonus for actually eating (prevents "camp next to food")
 };
 static thread_local double gWt[W_N];
 
@@ -454,6 +454,9 @@ static void orderMoves(const State& st, int i, int* moves, int n) {
 static thread_local std::chrono::steady_clock::time_point gDeadline;
 static thread_local bool gTimeUp = false;
 static thread_local uint64_t gNodes = 0;
+static thread_local int gLastDepth = 0;
+static thread_local uint64_t gLastNodes = 0;
+static thread_local double gLastValue = 0.0;
 
 static inline bool checkTime() {
     if ((++gNodes & 511) == 0) {
@@ -667,12 +670,19 @@ int bs_decide(int W, int H,
         bool ok = searchRoot(st, depth, bm, bv, maxTurns);
         if (!ok) break;
         bestMove = bm;
+        gLastDepth = depth;
+        gLastValue = bv;
         if (bv > WIN_VALUE * 0.5) break;
         if (gTimeUp) break;
         if (std::chrono::steady_clock::now() >= gDeadline) break;
     }
+    gLastNodes = gNodes;
     if (bestMove < 0 || bestMove > 3) bestMove = fallback;
     return bestMove;
 }
+
+int bs_last_depth() { return gLastDepth; }
+unsigned long long bs_last_nodes() { return (unsigned long long)gLastNodes; }
+double bs_last_value() { return gLastValue; }
 
 }  // extern "C"
